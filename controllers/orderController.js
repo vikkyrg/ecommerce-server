@@ -617,13 +617,21 @@ export const updateOrderStatus = async (req, res) => {
       return res.status(400).json({ message: 'Invalid order ID' });
     }
 
-    const validStatuses = ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'];
+    const validStatuses = ['Order Placed', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'];
     if (orderStatus && !validStatuses.includes(orderStatus)) {
       return res.status(400).json({ message: 'Invalid order status' });
     }
 
     const order = await Order.findById(id);
     if (!order) return res.status(404).json({ message: 'Order not found' });
+
+    // Disallow any status update on Delivered or Cancelled orders
+    if (order.orderStatus === 'Delivered') {
+      return res.status(400).json({ message: 'This order has already been Delivered and cannot be updated further.' });
+    }
+    if (order.orderStatus === 'Cancelled') {
+      return res.status(400).json({ message: 'This order has been Cancelled and cannot be updated further.' });
+    }
 
     // Handle cancellation transition
     if (orderStatus === 'Cancelled') {
@@ -647,8 +655,8 @@ export const updateOrderStatus = async (req, res) => {
     }
 
     // Status transition validation order:
-    // Order Placed -> Confirmed -> Processing -> Shipped -> Out for Delivery -> Delivered
-    const statusSequence = ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered'];
+    // Order Placed -> Confirmed -> Processing -> Packed -> Shipped -> Out for Delivery -> Delivered
+    const statusSequence = ['Order Placed', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered'];
     const currentIdx = statusSequence.indexOf(order.orderStatus);
     const nextIdx = statusSequence.indexOf(orderStatus);
 

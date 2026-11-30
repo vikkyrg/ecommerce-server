@@ -15,7 +15,7 @@ const orderItemSchema = new mongoose.Schema({
 const statusHistorySchema = new mongoose.Schema({
   status: {
     type: String,
-    enum: ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'],
+    enum: ['Order Placed', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'],
     required: true
   },
   updatedAt: { type: Date, default: Date.now },
@@ -61,7 +61,7 @@ const orderSchema = new mongoose.Schema(
     totalPrice: { type: Number, required: true },
     orderStatus: {
       type: String,
-      enum: ['Order Placed', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'],
+      enum: ['Order Placed', 'Confirmed', 'Processing', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'],
       default: 'Order Placed'
     },
     statusHistory: [statusHistorySchema],

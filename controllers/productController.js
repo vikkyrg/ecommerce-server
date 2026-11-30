@@ -113,6 +113,54 @@ const parseFeatures = val => {
   return [];
 };
 
+const parseTechnicalSpecifications = val => {
+  if (Array.isArray(val)) {
+    return val
+      .map(item => ({
+        name: cleanName(item?.name),
+        value: cleanName(item?.value)
+      }))
+      .filter(item => item.name && item.value);
+  }
+  return [];
+};
+
+const parseApplicationsInfo = (appsInfo, fallbackApps) => {
+  if (appsInfo && typeof appsInfo === 'object') {
+    return {
+      description: typeof appsInfo.description === 'string' ? appsInfo.description.trim() : (fallbackApps || ''),
+      uses: Array.isArray(appsInfo.uses)
+        ? appsInfo.uses.map(cleanName).filter(Boolean)
+        : typeof appsInfo.uses === 'string'
+          ? appsInfo.uses.split(/\r?\n/).map(cleanName).filter(Boolean)
+          : [],
+      instructions: typeof appsInfo.instructions === 'string' ? appsInfo.instructions.trim() : ''
+    };
+  }
+  return {
+    description: fallbackApps || '',
+    uses: [],
+    instructions: ''
+  };
+};
+
+const parseShippingReturns = val => {
+  if (val && typeof val === 'object') {
+    return {
+      shipping: typeof val.shipping === 'string' ? val.shipping.trim() : '',
+      delivery: typeof val.delivery === 'string' ? val.delivery.trim() : '',
+      returns: typeof val.returns === 'string' ? val.returns.trim() : '',
+      warranty: typeof val.warranty === 'string' ? val.warranty.trim() : ''
+    };
+  }
+  return {
+    shipping: '',
+    delivery: '',
+    returns: '',
+    warranty: ''
+  };
+};
+
 // @desc    Get all products with search, filter, sort & pagination
 // @route   GET /api/products
 export const getProducts = async (req, res) => {
@@ -322,14 +370,14 @@ export const getProductsByCategory = (req, res) =>
     }
   }, res);
 
-// @desc    Get featured products
+// @desc    Get featured / best seller products
 // @route   GET /api/products/featured
 export const getFeaturedProducts = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
     if (Product.db?.readyState === 1) {
       const prods = await Product.find({
-        $or: [{ isFeatured: true }, { isBestSeller: true }],
+        isBestSeller: true,
         isActive: { $ne: false }
       }).populate('categoryRef', 'name slug image isActive').populate('brandRef', 'name slug isActive').limit(8);
 
@@ -347,8 +395,8 @@ export const getFeaturedProducts = async (req, res) => {
     }
 
     const local = getLocalProducts().filter(p => p.isActive !== false);
-    const featured = local.filter(p => p.isFeatured || p.isBestSeller).slice(0, 8);
-    res.json((featured.length > 0 ? featured : local.slice(0, 8)).map(withOriginalPrice));
+    const featured = local.filter(p => p.isBestSeller === true).slice(0, 8);
+    res.json(featured.map(withOriginalPrice));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -441,16 +489,37 @@ export const createProduct = async (req, res) => {
     const stock = body.stock === undefined || body.stock === null || body.stock === ''
       ? INITIAL_PRODUCT_STOCK
       : parseStockQuantity(body.stock);
+    const primaryImg = body.primaryImage || body.image || '';
+    const addlImgs = Array.isArray(body.additionalImages)
+      ? body.additionalImages.filter(Boolean)
+      : Array.isArray(body.productImages)
+        ? body.productImages.filter(img => img && img !== primaryImg)
+        : [];
+    const allProductImages = [primaryImg, ...addlImgs].filter(Boolean);
+
+    const productOverview = typeof body.productOverview === 'string' ? body.productOverview.trim() : (body.description || '');
+    const keyFeatures = parseFeatures(body.keyFeatures !== undefined ? body.keyFeatures : body.features);
+    const rawFeatures = parseFeatures(body.features !== undefined ? body.features : body.keyFeatures);
+    const applicationsStr = typeof body.applications === 'string' ? body.applications.trim() : (body.applicationsInfo?.description || '');
+    const applicationsInfo = parseApplicationsInfo(body.applicationsInfo, applicationsStr);
+    const technicalSpecifications = parseTechnicalSpecifications(body.technicalSpecifications);
+    const shippingReturns = parseShippingReturns(body.shippingReturns);
+
     const product = {
       name: productName,
       brand: brand?.name || '',
       category: category.slug,
       categoryRef: category._id,
       subcategory: cleanName(body.subcategory),
-      description: body.description || '',
+      description: body.description || productOverview,
       shortDescription: body.shortDescription || '',
-      applications: body.applications || '',
-      features: parseFeatures(body.features),
+      productOverview,
+      keyFeatures,
+      applications: applicationsStr,
+      applicationsInfo,
+      features: rawFeatures,
+      technicalSpecifications,
+      shippingReturns,
       sku,
       ...pricing,
       price: pricing.originalPrice,
@@ -460,8 +529,10 @@ export const createProduct = async (req, res) => {
       size: body.size || '',
       weight: body.weight || '',
       unit: body.unit || '',
-      image: body.image || '',
-      productImages: Array.isArray(body.productImages) ? body.productImages : (body.image ? [body.image] : []),
+      image: primaryImg,
+      primaryImage: primaryImg,
+      additionalImages: addlImgs,
+      productImages: allProductImages,
       variants: Array.isArray(body.variants) ? body.variants : [],
       specifications: body.specifications || {},
       isFeatured: body.isFeatured === true,
@@ -565,16 +636,59 @@ export const updateProduct = async (req, res) => {
         prod.brand = brand?.name || '';
         prod.brandRef = brand?._id;
         prod.sku = sku;
+
+        // Image and multiple gallery handling
+        if (body.primaryImage !== undefined || body.image !== undefined) {
+          const prim = body.primaryImage !== undefined ? body.primaryImage : body.image;
+          prod.primaryImage = prim || '';
+          prod.image = prim || '';
+        }
+        if (body.additionalImages !== undefined) {
+          prod.additionalImages = Array.isArray(body.additionalImages) ? body.additionalImages.filter(Boolean) : [];
+        }
+        // Keep productImages synchronized with primaryImage + additionalImages
+        const effectivePrimary = prod.primaryImage || prod.image || '';
+        const effectiveAddl = Array.isArray(prod.additionalImages) ? prod.additionalImages : [];
+        prod.productImages = [effectivePrimary, ...effectiveAddl].filter(Boolean);
+
         for (const field of [
-          'subcategory', 'description', 'shortDescription', 'applications', 'size', 'weight', 'unit', 'image',
-          'productImages', 'variants', 'specifications', 'isFeatured', 'isBestSeller', 'isActive',
+          'subcategory', 'description', 'shortDescription', 'applications', 'size', 'weight', 'unit',
+          'variants', 'specifications', 'isActive',
           'seoTitle', 'seoDescription', 'notes'
         ]) {
           if (body[field] !== undefined) prod[field] = body[field];
         }
 
+        if (body.isFeatured !== undefined) {
+          prod.isFeatured = body.isFeatured === true;
+        }
+        if (body.isBestSeller !== undefined) {
+          prod.isBestSeller = body.isBestSeller === true;
+        }
+
+        if (body.productOverview !== undefined) {
+          prod.productOverview = typeof body.productOverview === 'string' ? body.productOverview.trim() : '';
+          if (body.description === undefined && prod.productOverview) {
+            prod.description = prod.productOverview;
+          }
+        }
+        if (body.keyFeatures !== undefined) {
+          prod.keyFeatures = parseFeatures(body.keyFeatures);
+        }
         if (body.features !== undefined) {
           prod.features = parseFeatures(body.features);
+          if (body.keyFeatures === undefined && (!prod.keyFeatures || prod.keyFeatures.length === 0)) {
+            prod.keyFeatures = prod.features;
+          }
+        }
+        if (body.applicationsInfo !== undefined) {
+          prod.applicationsInfo = parseApplicationsInfo(body.applicationsInfo, body.applications || prod.applications);
+        }
+        if (body.technicalSpecifications !== undefined) {
+          prod.technicalSpecifications = parseTechnicalSpecifications(body.technicalSpecifications);
+        }
+        if (body.shippingReturns !== undefined) {
+          prod.shippingReturns = parseShippingReturns(body.shippingReturns);
         }
 
         const updatedPriceInput = body.originalPrice !== undefined

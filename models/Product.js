@@ -13,6 +13,24 @@ const variantSchema = new mongoose.Schema({
   sku: { type: String, default: '' }
 }, { _id: false });
 
+const techSpecSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  value: { type: String, required: true }
+}, { _id: false });
+
+const applicationsInfoSchema = new mongoose.Schema({
+  description: { type: String, default: '' },
+  uses: [{ type: String }],
+  instructions: { type: String, default: '' }
+}, { _id: false });
+
+const shippingReturnsSchema = new mongoose.Schema({
+  shipping: { type: String, default: '' },
+  delivery: { type: String, default: '' },
+  returns: { type: String, default: '' },
+  warranty: { type: String, default: '' }
+}, { _id: false });
+
 const productSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -24,8 +42,13 @@ const productSchema = new mongoose.Schema(
     subcategory: { type: String, default: '' },
     description: { type: String, default: '' },
     shortDescription: { type: String, default: '' },
+    productOverview: { type: String, default: '' },
+    keyFeatures: [{ type: String }],
     applications: { type: String, default: '' },
+    applicationsInfo: { type: applicationsInfoSchema, default: () => ({}) },
     features: [{ type: String }],
+    technicalSpecifications: [techSpecSchema],
+    shippingReturns: { type: shippingReturnsSchema, default: () => ({}) },
     sku: { type: String, uppercase: true, trim: true, default: '' },
     price: { type: Number, min: 0, default: null },
     originalPrice: { type: Number, min: 0, default: null },
@@ -39,6 +62,8 @@ const productSchema = new mongoose.Schema(
     unit: { type: String, default: '' },
     image: { type: String, default: '' },
     imageId: { type: mongoose.Schema.Types.ObjectId, ref: 'images.files', default: null },
+    primaryImage: { type: String, default: '' },
+    additionalImages: [{ type: String }],
     productImages: [{ type: String }],
     variants: [variantSchema],
     specifications: { type: Map, of: String, default: {} },
