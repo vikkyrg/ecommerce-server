@@ -5,13 +5,20 @@ const variantSchema = new mongoose.Schema({
   size: { type: String, default: '' },
   weight: { type: String, default: '' },
   color: { type: String, default: '' },
+  colorName: { type: String, default: '' },
+  colorHex: { type: String, default: '' },
   unit: { type: String, default: '' },
   modelNumber: { type: String, default: '' },
   price: { type: Number, default: null },
   mrp: { type: Number, default: null },
   stock: { type: Number, default: null },
-  sku: { type: String, default: '' }
-}, { _id: false });
+  sku: { type: String, default: '' },
+  description: { type: String, default: '' },
+  image: {
+    data: { type: String, default: '' },
+    contentType: { type: String, default: '' }
+  }
+});
 
 const techSpecSchema = new mongoose.Schema({
   name: { type: String, required: true },
@@ -66,6 +73,7 @@ const productSchema = new mongoose.Schema(
     additionalImages: [{ type: String }],
     productImages: [{ type: String }],
     variants: [variantSchema],
+    faqs: [{ question: { type: String, default: '' }, answer: { type: String, default: '' } }],
     specifications: { type: Map, of: String, default: {} },
     rating: { type: Number, default: null },
     reviewsCount: { type: Number, default: null },

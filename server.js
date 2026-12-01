@@ -14,6 +14,7 @@ import adminAuthRoutes from './routes/adminAuthRoutes.js';
 import imageRoutes from './routes/imageRoutes.js';
 import enquiryRoutes from './routes/enquiryRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
+import pincodeRoutes from './routes/pincodeRoutes.js';
 import { seedAdmin } from './controllers/authController.js';
 
 dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
@@ -93,6 +94,7 @@ app.use('/api/images', imageRoutes);
 app.use('/api/enquiries', enquiryRoutes);
 app.use('/api/admin/enquiries', enquiryRoutes); // Alias for direct admin access
 app.use('/api/admin/customers', customerRoutes);
+app.use('/api/pincodes', pincodeRoutes);
 
 // Contact endpoint - saves to Enquiry model as well
 app.post('/api/contact', async (req, res, next) => {

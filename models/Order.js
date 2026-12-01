@@ -9,6 +9,9 @@ const orderItemSchema = new mongoose.Schema({
   price: { type: Number, required: true },
   quantity: { type: Number, required: true },
   size: { type: String },
+  variantId: { type: String, default: '' },
+  variantName: { type: String, default: '' },
+  variantSku: { type: String, default: '' },
   stockDeducted: { type: Boolean, default: false }
 });
 
@@ -27,6 +30,7 @@ const statusHistorySchema = new mongoose.Schema({
 const orderSchema = new mongoose.Schema(
   {
     orderNumber: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, unique: true, sparse: true, index: true },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     guestEmail: { type: String },
     customerName: { type: String, required: true },

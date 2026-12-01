@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+
 const transactionNotSupported = error =>
   error.code === 20 ||
   /transaction numbers are only allowed|does not support transactions|not a replica set|replica set member or mongos/i.test(error.message || '');
@@ -27,13 +29,43 @@ const stockError = (change, available) => {
 };
 
 const updateOneStock = async (Product, change, direction, session) => {
+  const options = session ? { session } : {};
+
+  // Variant-level stock update
+  if (change.variantId) {
+    const delta = direction === 'deduct' ? -change.quantity : change.quantity;
+    const variantIdMatch = mongoose.isValidObjectId(change.variantId)
+      ? { $in: [change.variantId, new mongoose.Types.ObjectId(change.variantId)] }
+      : change.variantId;
+    const filter = {
+      _id: change.productId,
+      variants: {
+        $elemMatch: {
+          _id: variantIdMatch,
+          ...(direction === 'deduct' ? { stock: { $gte: change.quantity } } : {})
+        }
+      }
+    };
+    const result = await Product.collection.updateOne(
+      filter,
+      { $inc: { 'variants.$.stock': delta } },
+      options
+    );
+    if (result.matchedCount === 1) return;
+    if (direction === 'restore') {
+      const error = new Error(`Unable to restore variant inventory for ${change.productName}.`);
+      error.status = 500;
+      throw error;
+    }
+    throw stockError(change, change.stock ?? 0);
+  }
+
   const quantityExpression = direction === 'deduct'
     ? { $subtract: ['$stock', change.quantity] }
     : { $add: ['$stock', change.quantity] };
   const filter = { _id: change.productId, stock: { $type: 'number' } };
   if (direction === 'deduct') filter.stock.$gte = change.quantity;
 
-  const options = session ? { session } : {};
   const result = await Product.collection.updateOne(filter, [{
     $set: {
       stock: quantityExpression,

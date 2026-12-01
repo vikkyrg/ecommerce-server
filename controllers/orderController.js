@@ -56,7 +56,14 @@ const parseOrderLines = orderItems => {
     if (!productRef || !Number.isSafeInteger(quantity) || quantity <= 0) {
       throw createHttpError('Each order item must have a product and a positive integer quantity', 400);
     }
-    return { productRef: String(productRef), quantity, size: item.size };
+    return {
+      productRef: String(productRef),
+      quantity,
+      size: item.size,
+      variantId: item.variantId ? String(item.variantId) : '',
+      variantName: item.variantName || '',
+      variantSku: item.variantSku || ''
+    };
   });
 };
 
@@ -67,35 +74,77 @@ const loadOrderProducts = async (lines, session) => Promise.all(lines.map(async 
   if (!product || product.isActive === false) {
     throw createHttpError('One or more products are no longer available', 409);
   }
-  if (!isValidStockQuantity(product.stock)) {
+
+  let matchedVariant = null;
+  const hasVariantSelector = Boolean(line.variantId || line.variantSku || line.variantName || line.size);
+  if (Array.isArray(product.variants) && product.variants.length > 0 && hasVariantSelector) {
+    matchedVariant = product.variants.find(v =>
+      (line.variantId && v._id && String(v._id) === String(line.variantId)) ||
+      (line.variantSku && v.sku && v.sku === line.variantSku) ||
+      (line.variantName && v.name && v.name === line.variantName) ||
+      (line.size && (v.size === line.size || v.name === line.size))
+    ) || null;
+
+    if (line.variantId && !matchedVariant) {
+      throw createHttpError(`Selected variant for ${product.name} is no longer available.`, 409);
+    }
+  }
+
+  const effectiveStock = matchedVariant
+    ? matchedVariant.stock
+    : product.stock;
+
+  if (!isValidStockQuantity(effectiveStock)) {
     throw createHttpError(`Stock is not configured for ${product.name}. Please contact support.`, 409);
   }
 
   const normalizedProduct = withOriginalPrice(product);
-  const price = normalizedProduct.discountPrice ?? normalizedProduct.originalPrice;
+  const basePrice = normalizedProduct.discountPrice ?? normalizedProduct.originalPrice;
+  const price = matchedVariant && matchedVariant.price != null && Number.isFinite(Number(matchedVariant.price)) && Number(matchedVariant.price) > 0
+    ? Number(matchedVariant.price)
+    : basePrice;
   if (!Number.isFinite(price) || price <= 0) {
     throw createHttpError(`A current price is unavailable for ${product.name}.`, 409);
   }
+
+  const variantLabel = matchedVariant
+    ? [matchedVariant.name, matchedVariant.size || matchedVariant.weight].filter(Boolean).join(' – ')
+    : (product.size || line.size || '');
+
+  const resolveVariantImageSrc = img => {
+    if (!img) return '';
+    if (typeof img === 'string') return img;
+    if (typeof img === 'object' && img.data) {
+      return img.data.startsWith('data:')
+        ? img.data
+        : `data:${img.contentType || 'image/jpeg'};base64,${img.data}`;
+    }
+    return '';
+  };
 
   return {
     ...line,
     product,
     productId: product._id,
     productName: product.name,
-    image: product.image || '',
+    image: resolveVariantImageSrc(matchedVariant?.image) || product.image || '',
     price,
-    availableStock: product.stock,
-    size: product.size || line.size || ''
+    availableStock: effectiveStock,
+    size: variantLabel,
+    variantId: matchedVariant?._id ? String(matchedVariant._id) : '',
+    variantName: matchedVariant?.name || line.variantName || '',
+    variantSku: matchedVariant?.sku || line.variantSku || ''
   };
 }));
 
 const getStockChanges = orderLines => {
   const changes = new Map();
   for (const line of orderLines) {
-    const key = String(line.productId);
+    const key = `${line.productId}::${line.variantId || ''}`;
     const change = changes.get(key) || {
       productId: line.productId,
-      productName: line.productName,
+      productName: line.variantName ? `${line.productName} (${line.variantName})` : line.productName,
+      variantId: line.variantId || '',
       quantity: 0,
       stock: line.availableStock
     };
@@ -131,6 +180,14 @@ export const createOrder = async (req, res) => {
       discountAmount = 0,
       totalPrice
     } = req.body;
+
+    const idempotencyKey = String(req.body.idempotencyKey || req.headers['idempotency-key'] || '').trim();
+    if (idempotencyKey) {
+      const existingOrder = await Order.findOne({ idempotencyKey }).lean();
+      if (existingOrder) {
+        return res.status(200).json(existingOrder);
+      }
+    }
 
     if (!shippingAddress || !customerName || !phone) {
       return res.status(400).json({ message: 'Missing required shipping or customer details' });
@@ -185,6 +242,9 @@ export const createOrder = async (req, res) => {
         price: line.price,
         quantity: line.quantity,
         size: line.size,
+        variantId: line.variantId || '',
+        variantName: line.variantName || '',
+        variantSku: line.variantSku || '',
         stockDeducted: true
       }));
       const computedItemsPrice = finalOrderItems.reduce(
@@ -198,6 +258,7 @@ export const createOrder = async (req, res) => {
         stockChanges,
         orderData: {
           orderNumber,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
           user: effectiveUserId,
           guestEmail: customerEmail,
           customerName,
@@ -252,6 +313,15 @@ export const createOrder = async (req, res) => {
     );
     return res.status(201).json(order);
   } catch (error) {
+    if (error?.code === 11000) {
+      const key = String(req.body?.idempotencyKey || req.headers['idempotency-key'] || '').trim();
+      if (key) {
+        const existingOrder = await Order.findOne({ idempotencyKey: key }).lean();
+        if (existingOrder) {
+          return res.status(200).json(existingOrder);
+        }
+      }
+    }
     console.error('[CreateOrder Error]', error);
     return res.status(error.status || 500).json({ message: error.message || 'Error creating order' });
   }
@@ -415,10 +485,11 @@ const processOrderCancellation = async (orderId, { cancelledBy, reason, adminUse
       if (!item.productId || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
         throw createHttpError('Order inventory tracking is incomplete; stock was not restored.', 409);
       }
-      const key = String(item.productId);
+      const key = `${item.productId}::${item.variantId || ''}`;
       const change = changes.get(key) || {
         productId: item.productId,
-        productName: item.productName || item.name,
+        productName: item.variantName ? `${item.productName || item.name} (${item.variantName})` : (item.productName || item.name),
+        variantId: item.variantId || '',
         quantity: 0
       };
       change.quantity += item.quantity;

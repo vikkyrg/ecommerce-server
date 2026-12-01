@@ -267,17 +267,20 @@ export const getProducts = async (req, res) => {
         else if (sort === 'name') sortOption = { name: 1 };
         else if (sort === 'rating') sortOption = { rating: -1 };
 
-        const total = await Product.countDocuments(query);
-        const dbProducts = await Product.find(query)
-          .populate('categoryRef', 'name slug image')
-          .populate('brandRef', 'name slug')
-          .sort(sortOption)
-          .skip((pageNum - 1) * limitNum)
-          .limit(limitNum);
+        const [total, dbProducts] = await Promise.all([
+          Product.countDocuments(query),
+          Product.find(query)
+            .populate('categoryRef', 'name slug image')
+            .populate('brandRef', 'name slug')
+            .sort(sortOption)
+            .skip((pageNum - 1) * limitNum)
+            .limit(limitNum)
+            .lean()
+        ]);
 
         return res.json({
           products: dbProducts.map(product => {
-            const obj = withOriginalPrice(product.toObject());
+            const obj = withOriginalPrice(product);
             return {
               ...obj,
               image: obj.image || product.categoryRef?.image || '',
