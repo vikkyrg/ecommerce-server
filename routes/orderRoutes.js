@@ -12,7 +12,7 @@ import { protect, optionalProtect, adminOnly } from '../middleware/authMiddlewar
 
 const router = express.Router();
 
-router.post('/', optionalProtect, createOrder);
+router.post('/', protect, createOrder);
 router.post('/track', trackOrder);
 router.get('/myorders', protect, getMyOrders);
 router.put('/:id/cancel', protect, cancelMyOrder);
