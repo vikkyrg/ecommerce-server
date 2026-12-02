@@ -1,7 +1,33 @@
 import mongoose from 'mongoose';
 
+const variantAttributeSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    value: { type: String, required: true, trim: true }
+  },
+  { _id: false }
+);
+
+const productAttributeOptionSchema = new mongoose.Schema(
+  {
+    label: { type: String, required: true, trim: true },
+    colorHex: { type: String, default: '' }
+  },
+  { _id: false }
+);
+
+const productAttributeSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    displayOrder: { type: Number, default: 0 },
+    options: [productAttributeOptionSchema]
+  },
+  { _id: false }
+);
+
 const variantSchema = new mongoose.Schema({
   name: { type: String, required: true },
+  attributes: [variantAttributeSchema],
   size: { type: String, default: '' },
   weight: { type: String, default: '' },
   color: { type: String, default: '' },
@@ -10,10 +36,12 @@ const variantSchema = new mongoose.Schema({
   unit: { type: String, default: '' },
   modelNumber: { type: String, default: '' },
   price: { type: Number, default: null },
+  originalPrice: { type: Number, default: null },
   mrp: { type: Number, default: null },
   stock: { type: Number, default: null },
   sku: { type: String, default: '' },
   description: { type: String, default: '' },
+  isActive: { type: Boolean, default: true },
   image: {
     data: { type: String, default: '' },
     contentType: { type: String, default: '' }
@@ -72,6 +100,7 @@ const productSchema = new mongoose.Schema(
     primaryImage: { type: String, default: '' },
     additionalImages: [{ type: String }],
     productImages: [{ type: String }],
+    attributes: [productAttributeSchema],
     variants: [variantSchema],
     faqs: [{ question: { type: String, default: '' }, answer: { type: String, default: '' } }],
     specifications: { type: Map, of: String, default: {} },

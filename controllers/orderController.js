@@ -764,3 +764,42 @@ export const updateOrderStatus = async (req, res) => {
     return res.status(error.status || 500).json({ message: error.message || 'Error updating order status' });
   }
 };
+
+// @desc    Get count of unread new orders for admin badge
+// @route   GET /api/orders/unread-count
+// @access  Private/Admin
+export const getUnreadOrderCount = async (req, res) => {
+  try {
+    const unreadCount = await Order.countDocuments({ isReadByAdmin: false });
+    const latestUnread = unreadCount > 0
+      ? await Order.findOne({ isReadByAdmin: false })
+          .sort({ createdAt: -1 })
+          .select('orderId shippingAddress.fullName user createdAt')
+          .lean()
+      : null;
+    return res.json({
+      unreadCount,
+      latestOrder: latestUnread
+        ? {
+            id: latestUnread._id,
+            orderId: latestUnread.orderId || String(latestUnread._id).slice(-6).toUpperCase(),
+            customerName: latestUnread.shippingAddress?.fullName || 'Customer'
+          }
+        : null
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to fetch unread order count', error: err.message });
+  }
+};
+
+// @desc    Mark all unread orders as read by admin
+// @route   PATCH /api/orders/mark-read
+// @access  Private/Admin
+export const markOrdersAsRead = async (req, res) => {
+  try {
+    await Order.updateMany({ isReadByAdmin: false }, { $set: { isReadByAdmin: true } });
+    return res.json({ unreadCount: 0 });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to mark orders as read', error: err.message });
+  }
+};

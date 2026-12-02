@@ -80,7 +80,8 @@ const orderSchema = new mongoose.Schema(
     },
     inventoryDeductedAt: { type: Date },
     inventoryRestoredAt: { type: Date },
-    trackingNumber: { type: String }
+    trackingNumber: { type: String },
+    isReadByAdmin: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

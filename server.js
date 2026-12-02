@@ -6,6 +6,7 @@ import cors from 'cors';
 import connectDB from './config/db.js';
 import productRoutes from './routes/productRoutes.js';
 import categoryRoutes from './routes/categoryRoutes.js';
+import priceListRoutes from './routes/priceListRoutes.js';
 import brandRoutes from './routes/brandRoutes.js';
 import catalogRoutes from './routes/catalogRoutes.js';
 import authRoutes from './routes/authRoutes.js';
@@ -85,6 +86,7 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 // Routes
 app.use('/api/products', productRoutes);
 app.use('/api/categories', categoryRoutes);
+app.use('/api/price-lists', priceListRoutes);
 app.use('/api/brands', brandRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/auth', authRoutes);

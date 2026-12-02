@@ -536,6 +536,22 @@ export const createProduct = async (req, res) => {
       primaryImage: primaryImg,
       additionalImages: addlImgs,
       productImages: allProductImages,
+      attributes: Array.isArray(body.attributes)
+        ? body.attributes
+            .map((attr, idx) => ({
+              name: String(attr?.name || '').trim(),
+              displayOrder: Number.isFinite(Number(attr?.displayOrder)) ? Number(attr.displayOrder) : idx,
+              options: Array.isArray(attr?.options)
+                ? attr.options
+                    .map(opt => ({
+                      label: String(opt?.label ?? opt?.value ?? '').trim(),
+                      colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim()
+                    }))
+                    .filter(opt => opt.label !== '')
+                : []
+            }))
+            .filter(attr => attr.name !== '' && attr.options.length > 0)
+        : [],
       variants: Array.isArray(body.variants) ? body.variants : [],
       specifications: body.specifications || {},
       isFeatured: body.isFeatured === true,
@@ -660,6 +676,24 @@ export const updateProduct = async (req, res) => {
           'seoTitle', 'seoDescription', 'notes'
         ]) {
           if (body[field] !== undefined) prod[field] = body[field];
+        }
+        if (body.attributes !== undefined) {
+          prod.attributes = Array.isArray(body.attributes)
+            ? body.attributes
+                .map((attr, idx) => ({
+                  name: String(attr?.name || '').trim(),
+                  displayOrder: Number.isFinite(Number(attr?.displayOrder)) ? Number(attr.displayOrder) : idx,
+                  options: Array.isArray(attr?.options)
+                    ? attr.options
+                        .map(opt => ({
+                          label: String(opt?.label ?? opt?.value ?? '').trim(),
+                          colorHex: String(opt?.colorHex ?? opt?.colorCode ?? '').trim()
+                        }))
+                        .filter(opt => opt.label !== '')
+                    : []
+                }))
+                .filter(attr => attr.name !== '' && attr.options.length > 0)
+            : [];
         }
 
         if (body.isFeatured !== undefined) {
