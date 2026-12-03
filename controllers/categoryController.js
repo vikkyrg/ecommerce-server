@@ -18,6 +18,7 @@ const requireDatabase = res => {
   res.status(503).json({ message: 'Catalog database is unavailable' });
   return false;
 };
+const categoryImageUrl = category => `/api/categories/${category._id}/image`;
 
 const getLocalCategories = () => {
   try {
@@ -52,10 +53,20 @@ export const getCategories = async (req, res) => {
     const isAdmin = req.query.all === 'true';
 
     if (Category.db?.readyState === 1) {
-      const query = isAdmin ? {} : { isActive: { $ne: false } };
-      const categories = await Category.find(query).sort({ displayOrder: 1, name: 1 }).lean();
+      const categories = await Category.find(isAdmin ? {} : { isActive: { $ne: false } })
+        .select('-image')
+        .sort({ displayOrder: 1, name: 1 })
+        .lean()
+        .maxTimeMS(10000);
 
-      const [productCounts, brandCounts] = await Promise.all([
+      if (!isAdmin) {
+        return res.json(categories.map(category => ({
+          ...category,
+          image: categoryImageUrl(category)
+        })));
+      }
+
+      const [productCountsResult, brandCountsResult] = await Promise.allSettled([
         Product.aggregate([
           {
             $group: {
@@ -63,12 +74,18 @@ export const getCategories = async (req, res) => {
               count: { $sum: 1 }
             }
           }
-        ]),
+        ], { maxTimeMS: 10000 }),
         Brand.aggregate([
           { $unwind: '$categories' },
           { $group: { _id: '$categories', count: { $sum: 1 } } }
-        ])
+        ], { maxTimeMS: 10000 })
       ]);
+      const productCounts = productCountsResult.status === 'fulfilled'
+        ? productCountsResult.value
+        : [];
+      const brandCounts = brandCountsResult.status === 'fulfilled'
+        ? brandCountsResult.value
+        : [];
 
       const brandCountMap = new Map(brandCounts.map(b => [String(b._id), b.count]));
 
@@ -86,7 +103,12 @@ export const getCategories = async (req, res) => {
           return sum;
         }, 0);
         const brandCount = brandCountMap.get(catIdStr) || 0;
-        return { ...cat, itemCount, brandCount };
+        return {
+          ...cat,
+          image: categoryImageUrl(cat),
+          itemCount,
+          brandCount
+        };
       });
 
       return res.json(categoriesWithCount);
@@ -117,6 +139,30 @@ export const getCategories = async (req, res) => {
     })).sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
 
     res.json(result);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+export const getCategoryImage = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: 'Category image not found' });
+    }
+
+    const category = await Category.collection.findOne(
+      { _id: new mongoose.Types.ObjectId(req.params.id) },
+      { projection: { image: 1 } }
+    );
+    const imageMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(category?.image || '');
+    if (!imageMatch) {
+      return res.status(404).json({ message: 'Category image not found' });
+    }
+
+    res.set('Content-Type', imageMatch[1]);
+    res.set('Cache-Control', 'public, max-age=86400');
+    return res.send(Buffer.from(imageMatch[2], 'base64'));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

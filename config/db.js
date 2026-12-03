@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const connectDB = async () => {
   try {
     const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/ns_stone_chemicals';
+    mongoose.set('autoIndex', process.env.NODE_ENV !== 'production');
     const conn = await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: 10000,  // 10 s — Atlas needs more time than 2 s
       socketTimeoutMS: 45000,

@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   getCategories,
+  getCategoryImage,
   getCategoryById,
   createCategory,
   updateCategory,
@@ -11,6 +12,7 @@ import { protect, adminOnly } from '../middleware/authMiddleware.js';
 const router = express.Router();
 
 router.get('/', getCategories);
+router.get('/:id/image', getCategoryImage);
 router.get('/:id', getCategoryById);
 
 // Admin-protected category routes

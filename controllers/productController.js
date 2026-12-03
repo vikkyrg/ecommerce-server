@@ -372,15 +372,21 @@ export const getProducts = async (req, res) => {
         else if (sort === 'rating') sortOption = { rating: -1 };
 
         const isSummary = fields === 'summary';
+        const isCard = fields === 'card';
         const productQuery = Product.find(query);
         if (isSummary) {
           productQuery
             .select('name slug sku category categoryRef brand brandRef isActive')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
+        } else if (isCard) {
+          productQuery
+            .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage stock image rating reviewsCount isBestSeller')
+            .populate('categoryRef', 'name slug')
+            .populate('brandRef', 'name slug');
         } else {
           productQuery
-            .populate('categoryRef', 'name slug image')
+            .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         }
 
@@ -411,9 +417,12 @@ export const getProducts = async (req, res) => {
               };
             }
             const obj = withOriginalPrice(product);
+            const categoryImage = product.categoryRef?._id
+              ? `/api/categories/${product.categoryRef._id}/image`
+              : '';
             return {
               ...obj,
-              image: obj.image || product.categoryRef?.image || '',
+              image: obj.image || categoryImage,
               categoryName: product.categoryRef?.name || product.category,
               brandName: product.brandRef?.name || product.brand
             };
