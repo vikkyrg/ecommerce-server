@@ -110,14 +110,33 @@ export const getBrands = async (req, res) => {
         filter.categories = categoryDoc._id;
       }
       const brands = await Brand.find(filter).populate('categories', 'name slug').sort({ name: 1 });
-      const result = await Promise.all(brands.map(async brand => ({
+      const productCounts = await Product.aggregate([
+        {
+          $group: {
+            _id: { brandRef: '$brandRef', brand: '$brand' },
+            count: { $sum: 1 }
+          }
+        }
+      ]);
+      const brandsById = new Map(brands.map(brand => [String(brand._id), brand]));
+      const brandsByName = new Map(brands.map(brand => [brand.name, brand]));
+      const productCountByBrand = new Map(brands.map(brand => [String(brand._id), 0]));
+      productCounts.forEach(({ _id, count }) => {
+        const matchingBrands = new Set([
+          brandsById.get(String(_id.brandRef)),
+          brandsByName.get(_id.brand)
+        ].filter(Boolean));
+        matchingBrands.forEach(brand => {
+          const id = String(brand._id);
+          productCountByBrand.set(id, productCountByBrand.get(id) + count);
+        });
+      });
+      const result = brands.map(brand => ({
         ...brand.toObject(),
         categories: (brand.categories || []).map(item => item.slug),
         categoryDetails: brand.categories || [],
-        productCount: await Product.countDocuments({
-          $or: [{ brandRef: brand._id }, { brand: brand.name }]
-        })
-      })));
+        productCount: productCountByBrand.get(String(brand._id)) || 0
+      }));
       return res.json(result);
     }
 

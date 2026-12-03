@@ -5,6 +5,7 @@ import {
   getProductsByCategory,
   getFeaturedProducts,
   getProductById,
+  getAdminProductById,
   createProduct,
   updateProduct,
   updateProductPrice,
@@ -23,7 +24,9 @@ const noStore = (_req, res, next) => {
 };
 
 const adminAwareProductList = handler => (req, res, next) => {
-  if (req.query.activeOnly !== 'false') return handler(req, res, next);
+  if (req.query.activeOnly !== 'false' && req.query.fields !== 'admin') {
+    return handler(req, res, next);
+  }
   return protect(req, res, () =>
     adminOnly(req, res, () => handler(req, res, next))
   );
@@ -33,6 +36,7 @@ router.get('/', noStore, adminAwareProductList(getProducts));
 router.get('/filters', noStore, getCategoryFilters);
 router.get('/category/:category', noStore, adminAwareProductList(getProductsByCategory));
 router.get('/featured', noStore, getFeaturedProducts);
+router.get('/admin/:id', noStore, protect, adminOnly, getAdminProductById);
 router.get('/:id', noStore, getProductById);
 
 // Admin endpoints

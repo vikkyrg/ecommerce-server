@@ -7,12 +7,17 @@ import Category from '../models/Category.js';
 import Brand from '../models/Brand.js';
 import { optionalNumber, parseProductPricing, withOriginalPrice } from '../utils/productPricing.js';
 import { INITIAL_PRODUCT_STOCK, parseStockQuantity } from '../utils/productStock.js';
+import { isProductListIndexReady } from '../config/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const productsFilePath = path.join(__dirname, '../data/products.json');
 const requireDatabase = res => {
-  if (Product.db?.readyState === 1) return true;
+  if (Product.db?.readyState === 1 && isProductListIndexReady()) return true;
+  if (Product.db?.readyState === 1) {
+    res.status(503).json({ message: 'Catalog database is initializing' });
+    return false;
+  }
   res.status(503).json({ message: 'Catalog database is unavailable' });
   return false;
 };
@@ -373,6 +378,7 @@ export const getProducts = async (req, res) => {
 
         const isSummary = fields === 'summary';
         const isCard = fields === 'card';
+        const isAdminList = fields === 'admin';
         const productQuery = Product.find(query);
         if (isSummary) {
           productQuery
@@ -382,6 +388,11 @@ export const getProducts = async (req, res) => {
         } else if (isCard) {
           productQuery
             .select('name slug sku category categoryRef brand brandRef isActive shortDescription price originalPrice discountPrice discountPercentage stock image rating reviewsCount isBestSeller')
+            .populate('categoryRef', 'name slug')
+            .populate('brandRef', 'name slug');
+        } else if (isAdminList) {
+          productQuery
+            .select('name slug sku category categoryRef brand brandRef isActive stock price originalPrice discountPrice discountPercentage createdAt variants.name')
             .populate('categoryRef', 'name slug')
             .populate('brandRef', 'name slug');
         } else {
@@ -417,6 +428,29 @@ export const getProducts = async (req, res) => {
               };
             }
             const obj = withOriginalPrice(product);
+            if (isAdminList) {
+              return {
+                _id: obj._id,
+                name: obj.name,
+                slug: obj.slug,
+                sku: obj.sku,
+                category: obj.category,
+                categoryRef: obj.categoryRef,
+                categoryName: product.categoryRef?.name || obj.category,
+                brand: obj.brand,
+                brandRef: obj.brandRef,
+                brandName: product.brandRef?.name || obj.brand,
+                isActive: obj.isActive,
+                stock: obj.stock,
+                price: obj.price,
+                originalPrice: obj.originalPrice,
+                discountPrice: obj.discountPrice,
+                discountPercentage: obj.discountPercentage,
+                createdAt: obj.createdAt,
+                variants: obj.variants,
+                image: ''
+              };
+            }
             const categoryImage = product.categoryRef?._id
               ? `/api/categories/${product.categoryRef._id}/image`
               : '';
@@ -596,6 +630,26 @@ export const getProductById = async (req, res) => {
     res.json(withOriginalPrice(prod));
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+export const getAdminProductById = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    const product = await Product.findOne(productLookup(req.params.id))
+      .populate('categoryRef', 'name slug')
+      .populate('brandRef', 'name slug')
+      .lean();
+    if (!product) return res.status(404).json({ message: 'Product not found' });
+
+    const obj = withOriginalPrice(product);
+    return res.json({
+      ...obj,
+      categoryName: product.categoryRef?.name || product.category,
+      brandName: product.brandRef?.name || product.brand
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
   }
 };
 

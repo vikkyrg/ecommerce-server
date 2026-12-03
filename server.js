@@ -75,8 +75,11 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 // Connect to MongoDB
-connectDB().then(() => {
-  seedAdmin();
+connectDB().then(connected => {
+  if (connected) seedAdmin();
+}).catch(error => {
+  console.error(`[DB] Startup initialization failed: ${error.message}`);
+  server.close(() => process.exit(1));
 });
 
 // Middleware - allow generous limit for Base64 image uploads
