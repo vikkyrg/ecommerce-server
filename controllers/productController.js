@@ -163,6 +163,79 @@ const parseShippingReturns = val => {
 
 // @desc    Get all products with search, filter, sort & pagination
 // @route   GET /api/products
+// @desc    Get dynamic category filters aggregated from product variants
+// @route   GET /api/products/filters?category=...
+export const getCategoryFilters = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    const { category } = req.query;
+
+    if (Product.db?.readyState !== 1) {
+      return res.json({ brands: [], attributes: [] });
+    }
+
+    const match = { isActive: { $ne: false } };
+    const [inactiveCategories, inactiveBrands] = await Promise.all([
+      Category.find({ isActive: false }).distinct('_id'),
+      Brand.find({ isActive: false }).distinct('_id')
+    ]);
+    match.$and = [];
+    if (inactiveCategories.length) match.$and.push({ categoryRef: { $nin: inactiveCategories } });
+    if (inactiveBrands.length) match.$and.push({ brandRef: { $nin: inactiveBrands } });
+
+    if (category && category !== 'All Categories' && category !== 'All Products' && category !== 'all') {
+      const categoryDoc = await resolveCategory(category);
+      const escapedCategory = category.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      match.$and.push({
+        $or: [
+          ...(categoryDoc ? [{ categoryRef: categoryDoc._id }, { category: categoryDoc.slug }, { category: categoryDoc.name }] : []),
+          { category: { $regex: `^${escapedCategory}$`, $options: 'i' } }
+        ]
+      });
+    }
+    if (match.$and.length === 0) delete match.$and;
+
+    const [rawBrands, attrAgg] = await Promise.all([
+      Product.distinct('brand', { ...match, brand: { $exists: true, $ne: '' } }),
+      Product.aggregate([
+        { $match: match },
+        { $unwind: '$attributes' },
+        { $match: { 'attributes.isFilterable': { $ne: false }, 'attributes.name': { $exists: true, $ne: '' } } },
+        { $unwind: '$attributes.options' },
+        { $match: { 'attributes.options.label': { $exists: true, $ne: '' } } },
+        {
+          $group: {
+            _id: { $toLower: { $trim: { input: '$attributes.name' } } },
+            displayName: { $first: { $trim: { input: '$attributes.name' } } },
+            values: { $addToSet: { $trim: { input: '$attributes.options.label' } } }
+          }
+        },
+        { $sort: { displayName: 1 } }
+      ])
+    ]);
+
+    const excludedKeys = new Set(['sku', 'id', 'product id', 'product_id']);
+    const brands = Array.from(
+      new Set(
+        (rawBrands || [])
+          .map(b => (typeof b === 'string' ? b.trim() : ''))
+          .filter(b => b && b.toLowerCase() !== 'no identifiable brand')
+      )
+    ).sort((a, b) => a.localeCompare(b));
+    const attributes = attrAgg
+      .filter(a => a._id && !excludedKeys.has(a._id) && Array.isArray(a.values) && a.values.length > 0)
+      .map(a => ({
+        key: a._id,
+        name: a.displayName,
+        values: a.values.filter(Boolean).sort((x, y) => x.localeCompare(y, undefined, { numeric: true }))
+      }));
+
+    res.json({ brands, attributes });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const getProducts = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
@@ -176,7 +249,9 @@ export const getProducts = async (req, res) => {
       activeOnly,
       isFeatured,
       isBestSeller,
+      variantFilters,
       sort,
+      fields,
       page = 1,
       limit = 50
     } = req.query;
@@ -224,15 +299,44 @@ export const getProducts = async (req, res) => {
         }
 
         if (brand && brand !== 'All Brands' && brand !== 'all') {
-          const brandDoc = await resolveBrand(brand);
-          const escapedBrand = brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          query.$and = query.$and || [];
-          query.$and.push({
-            $or: [
-              ...(brandDoc ? [{ brandRef: brandDoc._id }, { brand: brandDoc.name }] : []),
-              { brand: { $regex: `^${escapedBrand}$`, $options: 'i' } }
-            ]
-          });
+          const brandList = String(brand).split(',').map(b => b.trim()).filter(Boolean);
+          if (brandList.length > 0) {
+            const brandOrs = [];
+            for (const bItem of brandList) {
+              const brandDoc = await resolveBrand(bItem);
+              const escapedBrand = bItem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              if (brandDoc) {
+                brandOrs.push({ brandRef: brandDoc._id }, { brand: brandDoc.name });
+              }
+              brandOrs.push({ brand: { $regex: `^${escapedBrand}$`, $options: 'i' } });
+            }
+            query.$and = query.$and || [];
+            query.$and.push({ $or: brandOrs });
+          }
+        }
+
+        if (variantFilters) {
+          try {
+            const parsed = typeof variantFilters === 'string' ? JSON.parse(variantFilters) : variantFilters;
+            if (parsed && typeof parsed === 'object') {
+              query.$and = query.$and || [];
+              for (const [attrName, vals] of Object.entries(parsed)) {
+                if (!Array.isArray(vals) || vals.length === 0) continue;
+                const escapedAttr = attrName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                query.$and.push({
+                  attributes: {
+                    $elemMatch: {
+                      name: { $regex: `^${escapedAttr}$`, $options: 'i' },
+                      isFilterable: { $ne: false },
+                      'options.label': { $in: vals }
+                    }
+                  }
+                });
+              }
+            }
+          } catch {
+            // Ignore malformed variantFilters JSON
+          }
         }
 
         if (inStock === 'true') {
@@ -267,11 +371,22 @@ export const getProducts = async (req, res) => {
         else if (sort === 'name') sortOption = { name: 1 };
         else if (sort === 'rating') sortOption = { rating: -1 };
 
+        const isSummary = fields === 'summary';
+        const productQuery = Product.find(query);
+        if (isSummary) {
+          productQuery
+            .select('name slug sku category categoryRef brand brandRef isActive')
+            .populate('categoryRef', 'name slug')
+            .populate('brandRef', 'name slug');
+        } else {
+          productQuery
+            .populate('categoryRef', 'name slug image')
+            .populate('brandRef', 'name slug');
+        }
+
         const [total, dbProducts] = await Promise.all([
           Product.countDocuments(query),
-          Product.find(query)
-            .populate('categoryRef', 'name slug image')
-            .populate('brandRef', 'name slug')
+          productQuery
             .sort(sortOption)
             .skip((pageNum - 1) * limitNum)
             .limit(limitNum)
@@ -280,6 +395,21 @@ export const getProducts = async (req, res) => {
 
         return res.json({
           products: dbProducts.map(product => {
+            if (isSummary) {
+              return {
+                _id: product._id,
+                name: product.name,
+                slug: product.slug,
+                sku: product.sku,
+                category: product.category,
+                categoryRef: product.categoryRef,
+                categoryName: product.categoryRef?.name || product.category,
+                brand: product.brand,
+                brandRef: product.brandRef,
+                brandName: product.brandRef?.name || product.brand,
+                isActive: product.isActive
+              };
+            }
             const obj = withOriginalPrice(product);
             return {
               ...obj,
@@ -880,6 +1010,102 @@ export const updateProductStock = async (req, res) => {
     );
     if (!product) return res.status(404).json({ message: 'Product not found' });
     return res.json(withOriginalPrice(product.toObject()));
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message });
+  }
+};
+
+export const bulkUpdateProductsPricingStock = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    if (Product.db?.readyState !== 1) {
+      return res.status(503).json({ message: 'Catalog database is unavailable' });
+    }
+
+    const items = Array.isArray(req.body?.items) ? req.body.items : null;
+    if (!items || items.length === 0) {
+      return res.status(400).json({ message: 'Provide at least one product update in items' });
+    }
+
+    const updatedProducts = [];
+    const errors = [];
+
+    for (const item of items) {
+      const id = item?.id || item?._id;
+      if (!id) {
+        errors.push({ id: null, message: 'Product ID is required' });
+        continue;
+      }
+
+      try {
+        const product = await Product.findOne(productLookup(String(id)));
+        if (!product) {
+          errors.push({ id: String(id), message: 'Product not found' });
+          continue;
+        }
+
+        const update = {};
+        const hasPriceUpdate =
+          item.originalPrice !== undefined ||
+          item.regularPrice !== undefined ||
+          item.price !== undefined ||
+          item.discountPrice !== undefined;
+
+        if (hasPriceUpdate) {
+          const originalPriceInput =
+            item.originalPrice ?? item.regularPrice ?? item.price ?? product.originalPrice ?? product.price;
+          const discountPriceInput =
+            item.discountPrice !== undefined ? item.discountPrice : product.discountPrice;
+          const pricing = parseProductPricing(originalPriceInput, discountPriceInput);
+          const discountPercentage = pricing.discountPercentage ?? null;
+          const mrp = pricing.discountPrice === null ? null : pricing.originalPrice;
+
+          Object.assign(update, {
+            ...pricing,
+            discountPercentage,
+            mrp,
+            discount: discountPercentage ?? 0
+          });
+        }
+
+        if (item.stock !== undefined) {
+          const stock = parseStockQuantity(item.stock);
+          update.stock = stock;
+          update.inStock = stock > 0;
+        }
+
+        if (Object.keys(update).length === 0) {
+          continue;
+        }
+
+        const updated = await Product.findByIdAndUpdate(
+          product._id,
+          { $set: update },
+          { new: true, runValidators: true }
+        );
+        if (updated) {
+          updatedProducts.push(withOriginalPrice(updated.toObject()));
+        }
+      } catch (itemError) {
+        errors.push({
+          id: String(id),
+          message: itemError.message || 'Failed to update product'
+        });
+      }
+    }
+
+    if (updatedProducts.length === 0 && errors.length > 0) {
+      return res.status(400).json({
+        message: errors[0].message,
+        errors
+      });
+    }
+
+    return res.json({
+      updatedCount: updatedProducts.length,
+      products: updatedProducts,
+      errors
+    });
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
   }

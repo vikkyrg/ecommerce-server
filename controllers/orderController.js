@@ -127,7 +127,7 @@ const loadOrderProducts = async (lines, session) => Promise.all(lines.map(async 
     product,
     productId: product._id,
     productName: product.name,
-    image: resolveVariantImageSrc(matchedVariant?.image) || product.image || '',
+    image: resolveVariantImageSrc(matchedVariant?.image) || product.primaryImage || product.image || product.productImages?.[0] || '',
     price,
     availableStock: effectiveStock,
     size: variantLabel,
@@ -346,8 +346,9 @@ const enrichOrderImages = async (orderDoc) => {
       plainOrder.orderItems = plainOrder.orderItems.map(item => {
         if (!item.image || item.image.includes('placeholder') || item.image.trim() === '') {
           const prod = prodMap.get(String(item.productId || item.product));
-          if (prod && prod.image) {
-            return { ...item, image: prod.image };
+          const resolvedImg = prod?.primaryImage || prod?.image || prod?.productImages?.[0] || '';
+          if (resolvedImg) {
+            return { ...item, image: resolvedImg };
           }
         }
         return item;

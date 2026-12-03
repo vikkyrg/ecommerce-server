@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   getProducts,
+  getCategoryFilters,
   getProductsByCategory,
   getFeaturedProducts,
   getProductById,
@@ -8,6 +9,7 @@ import {
   updateProduct,
   updateProductPrice,
   updateProductStock,
+  bulkUpdateProductsPricingStock,
   updateProductDescription,
   deleteProduct
 } from '../controllers/productController.js';
@@ -28,12 +30,14 @@ const adminAwareProductList = handler => (req, res, next) => {
 };
 
 router.get('/', noStore, adminAwareProductList(getProducts));
+router.get('/filters', noStore, getCategoryFilters);
 router.get('/category/:category', noStore, adminAwareProductList(getProductsByCategory));
 router.get('/featured', noStore, getFeaturedProducts);
 router.get('/:id', noStore, getProductById);
 
 // Admin endpoints
 router.post('/', protect, adminOnly, createProduct);
+router.patch('/bulk-pricing-stock', protect, adminOnly, bulkUpdateProductsPricingStock);
 router.put('/:id', protect, adminOnly, updateProduct);
 router.patch('/:id/price', protect, adminOnly, updateProductPrice);
 router.patch('/:id/stock', protect, adminOnly, updateProductStock);

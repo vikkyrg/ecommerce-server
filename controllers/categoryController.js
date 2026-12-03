@@ -53,16 +53,42 @@ export const getCategories = async (req, res) => {
 
     if (Category.db?.readyState === 1) {
       const query = isAdmin ? {} : { isActive: { $ne: false } };
-      const categories = await Category.find(query).sort({ displayOrder: 1, name: 1 });
-      const categoriesWithCount = await Promise.all(
-        categories.map(async cat => {
-          const itemCount = await Product.countDocuments({
-            $or: [{ category: cat.slug }, { category: cat.name }, { categoryRef: cat._id }]
-          });
-          const brandCount = await Brand.countDocuments({ categories: cat._id });
-          return { ...cat.toObject(), itemCount, brandCount };
-        })
-      );
+      const categories = await Category.find(query).sort({ displayOrder: 1, name: 1 }).lean();
+
+      const [productCounts, brandCounts] = await Promise.all([
+        Product.aggregate([
+          {
+            $group: {
+              _id: { category: '$category', categoryRef: '$categoryRef' },
+              count: { $sum: 1 }
+            }
+          }
+        ]),
+        Brand.aggregate([
+          { $unwind: '$categories' },
+          { $group: { _id: '$categories', count: { $sum: 1 } } }
+        ])
+      ]);
+
+      const brandCountMap = new Map(brandCounts.map(b => [String(b._id), b.count]));
+
+      const categoriesWithCount = categories.map(cat => {
+        const catIdStr = String(cat._id);
+        const itemCount = productCounts.reduce((sum, entry) => {
+          const id = entry._id || {};
+          if (
+            id.category === cat.slug ||
+            id.category === cat.name ||
+            (id.categoryRef && String(id.categoryRef) === catIdStr)
+          ) {
+            return sum + entry.count;
+          }
+          return sum;
+        }, 0);
+        const brandCount = brandCountMap.get(catIdStr) || 0;
+        return { ...cat, itemCount, brandCount };
+      });
+
       return res.json(categoriesWithCount);
     }
 
@@ -108,8 +134,8 @@ export const getCategoryById = async (req, res) => {
       const cat = await Category.findOne({
         $or: [
           ...(isObjectId ? [{ _id: id }] : []),
-            { slug: slugify(id) },
-            { name: { $regex: `^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } }
+          { slug: slugify(id) },
+          { name: { $regex: `^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } }
         ]
       });
       if (cat) {
@@ -412,5 +438,59 @@ export const deleteCategory = async (req, res) => {
     res.json({ message: 'Category deleted successfully' });
   } catch (error) {
     res.status(error.status || 500).json({ message: error.message });
+  }
+};
+
+// @desc    Upload or replace category image as raw Base64 in MongoDB
+// @route   POST /api/categories/:id/image
+// @access  Private/Admin
+export const uploadCategoryImage = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    const category = await Category.findById(req.params.id);
+    if (!category) return res.status(404).json({ message: 'Category not found' });
+    if (!req.file) return res.status(400).json({ message: 'No image file provided' });
+
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowed.includes(req.file.mimetype)) {
+      return res.status(400).json({ message: 'Only JPG, JPEG, PNG, and WebP images are allowed' });
+    }
+    if (req.file.size > 5 * 1024 * 1024) {
+      return res.status(400).json({ message: 'Image size must be 5 MB or less' });
+    }
+
+    const base64DataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+    category.image = base64DataUrl;
+    category.imageFileName = req.file.originalname || `${category.slug}.png`;
+    category.imageMimeType = req.file.mimetype;
+    category.imageSize = req.file.size;
+    category.imageStorageType = 'base64';
+    await category.save();
+
+    return res.json({ message: 'Category image saved to MongoDB', image: base64DataUrl, category });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to upload category image', error: err.message });
+  }
+};
+
+// @desc    Delete category image from MongoDB
+// @route   DELETE /api/categories/:id/image
+// @access  Private/Admin
+export const deleteCategoryImage = async (req, res) => {
+  try {
+    if (!requireDatabase(res)) return;
+    const category = await Category.findById(req.params.id);
+    if (!category) return res.status(404).json({ message: 'Category not found' });
+
+    category.image = '';
+    category.imageId = null;
+    category.imageFileName = '';
+    category.imageMimeType = '';
+    category.imageSize = 0;
+    await category.save();
+
+    return res.json({ message: 'Category image removed', category });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to remove category image', error: err.message });
   }
 };
