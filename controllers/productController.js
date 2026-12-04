@@ -241,6 +241,17 @@ export const getCategoryFilters = async (req, res) => {
   }
 };
 
+let inactiveRefsCache = { categories: [], brands: [], expiresAt: 0 };
+const getInactiveRefs = async () => {
+  if (Date.now() < inactiveRefsCache.expiresAt) return inactiveRefsCache;
+  const [categories, brands] = await Promise.all([
+    Category.find({ isActive: false }).distinct('_id'),
+    Brand.find({ isActive: false }).distinct('_id')
+  ]);
+  inactiveRefsCache = { categories, brands, expiresAt: Date.now() + 30000 };
+  return inactiveRefsCache;
+};
+
 export const getProducts = async (req, res) => {
   try {
     if (!requireDatabase(res)) return;
@@ -272,10 +283,7 @@ export const getProducts = async (req, res) => {
 
         if (activeOnly !== 'false') {
           query.isActive = { $ne: false };
-          const [inactiveCategories, inactiveBrands] = await Promise.all([
-            Category.find({ isActive: false }).distinct('_id'),
-            Brand.find({ isActive: false }).distinct('_id')
-          ]);
+          const { categories: inactiveCategories, brands: inactiveBrands } = await getInactiveRefs();
           query.$and = query.$and || [];
           if (inactiveCategories.length) query.$and.push({ categoryRef: { $nin: inactiveCategories } });
           if (inactiveBrands.length) query.$and.push({ brandRef: { $nin: inactiveBrands } });
